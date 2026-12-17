@@ -1,0 +1,176 @@
+--- a/build_appimage.sh	2026-12-11 04:40:31.562826052 +0000
++++ b/build_appimage.sh	2026-12-17 12:22:56.361118763 +0000
+@@ -1,6 +1,10 @@
+ #!/usr/bin/env bash
+ # =============================================================================
+-# build_appimage.sh - builds Cosmothon-AstroSuite-x86_64.AppImage
++# build_appimage.sh - builds ss17-Astrosuite-x86_64.AppImage  (the product is called "ß17-Astrosuite";
++# the FILE name uses the ASCII transliteration ss17 so that shells and tools never trip over the ß)
++#
++# HYBRID: the DeepRFT pipeline (stack -> ghost -> DeepRFT, tabs 1-3) plus the Liquid Mirror Simulator (tab 4).
++# The simulator is pure numpy + Tkinter, so it adds no dependencies and ~100 KB to the bundle.
+ #
+ # Self-contained + idempotent. Needs only: bash, curl (or wget), tar, and network access
+ # on the first run (downloads are cached in ./.cache, so re-runs are fast).
+@@ -18,7 +22,7 @@
+ SRC="${COSMOTHON_SRC:-$(cd "$HERE/.." && pwd)}"
+ CACHE="$HERE/.cache"
+ APPDIR="$HERE/AppDir"
+-OUT="$HERE/Cosmothon-AstroSuite-x86_64.AppImage"
++OUT="$HERE/ss17-Astrosuite-x86_64.AppImage"
+ PY_VERSION="${PY_VERSION:-3.12}"
+ APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+ UV_URL="https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-gnu.tar.gz"
+@@ -29,7 +33,7 @@
+   case "$a" in
+     --clean) rm -rf "$CACHE" "$APPDIR" "$OUT"; echo "[clean] removed cache, AppDir and AppImage" ;;
+     --skip-smoke) SKIP_SMOKE=1 ;;
+-    -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}"; exit 0 ;;
++    -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}"; exit 0 ;;
+     *) echo "unknown option: $a" >&2; exit 2 ;;
+   esac
+ done
+@@ -49,6 +53,12 @@
+ [ "$(uname -m)" = "x86_64" ] || die "x86_64 only (got $(uname -m))"
+ command -v tar >/dev/null || die "tar not found"
+ [ -f "$HERE/app.py" ]                       || die "app.py missing next to build_appimage.sh"
++[ -f "$HERE/lmt_core.py" ]                  || die "lmt_core.py (liquid-mirror optics) missing next to build_appimage.sh"
++[ -f "$HERE/liquid_mirror_tk.py" ]          || die "liquid_mirror_tk.py (simulator tab) missing next to build_appimage.sh"
++[ -f "$HERE/retro_theme.py" ]               || die "retro_theme.py (classic look) missing next to build_appimage.sh"
++[ -f "$HERE/glass_theme.py" ]               || die "glass_theme.py (glass look) missing next to build_appimage.sh"
++[ -f "$HERE/frame_io.py" ]                  || die "frame_io.py (SER / Bayer readers) missing next to build_appimage.sh"
++[ -f "$HERE/multistack.py" ]                || die "multistack.py (multi-point stacker) missing next to build_appimage.sh"
+ [ -f "$SRC/model_deeprft.py" ]              || die "model_deeprft.py not found in $SRC (set COSMOTHON_SRC)"
+ [ -f "$SRC/checkpoints/deeprft_best.pth" ]  || die "checkpoints/deeprft_best.pth not found in $SRC"
+ echo "project source : $SRC"
+@@ -96,9 +106,13 @@
+ PYBIN="$PY/bin/python3"
+ find "$PY" -name EXTERNALLY-MANAGED -delete          # PEP 668 marker lives in OUR private copy only
+ 
+-# Tcl/Tk must be inside the AppDir
+-ls -d "$PY"/lib/tcl8.[0-9]* "$PY"/lib/tk8.[0-9]* >/dev/null 2>&1 \
+-  || die "Tcl/Tk libraries missing in standalone Python ($PY/lib) - tkinter GUI would not start"
++# Tcl/Tk must be inside the AppDir. python-build-standalone ships Tcl/Tk 8.6 (tcl8.6/tk8.6) or, in newer
++# builds, Tcl/Tk 9.x (tcl9.0/tk9.0), so match any "<digit>.<digit>" version.
++if ! ls -d "$PY"/lib/tcl[0-9].[0-9]* "$PY"/lib/tk[0-9].[0-9]* >/dev/null 2>&1; then
++  echo "Tcl/Tk related files found under $PY:" >&2
++  { ls -d "$PY"/lib/*tcl* "$PY"/lib/*tk* "$PY"/lib/python3*/lib-dynload/_tkinter* 2>&1 || true; } | sed 's/^/  /' >&2
++  die "Tcl/Tk libraries missing in standalone Python ($PY/lib) - tkinter GUI would not start"
++fi
+ 
+ # ---------------------------------------------------------------- 3. CPU-only dependencies
+ log "Installing CPU-only PyTorch (no CUDA / nvidia-* / triton)"
+@@ -135,6 +149,12 @@
+ # ---------------------------------------------------------------- 4. app code + weights
+ log "Copying app code and weights (read-only copies; originals untouched)"
+ cp "$HERE/app.py"        "$APPDIR/usr/share/cosmothon/app.py"
++cp "$HERE/lmt_core.py"   "$APPDIR/usr/share/cosmothon/lmt_core.py"                  # liquid-mirror optics (numpy only)
++cp "$HERE/liquid_mirror_tk.py" "$APPDIR/usr/share/cosmothon/liquid_mirror_tk.py"    # simulator tab (Tkinter)
++cp "$HERE/retro_theme.py"       "$APPDIR/usr/share/cosmothon/retro_theme.py"          # classic 90s/2000s look (Tkinter)
++cp "$HERE/glass_theme.py"       "$APPDIR/usr/share/cosmothon/glass_theme.py"          # modern glass look (Tkinter + numpy + OpenCV)
++cp "$HERE/frame_io.py"          "$APPDIR/usr/share/cosmothon/frame_io.py"             # SER / video / image readers, mono + RGB + raw Bayer
++cp "$HERE/multistack.py"        "$APPDIR/usr/share/cosmothon/multistack.py"           # global + multi-point (MAP) stacking engine
+ cp "$SRC/model_deeprft.py" "$APPDIR/usr/share/cosmothon/model_deeprft.py"
+ cp "$SRC/checkpoints/deeprft_best.pth" "$APPDIR/usr/share/cosmothon/checkpoints/"
+ if [ -f "$SRC/checkpoints/deeprft_empirical_best.pth" ]; then
+@@ -148,7 +168,7 @@
+ log "Pruning and pre-compiling (the AppImage mount is read-only, so .pyc must ship inside)"
+ find "$PY" -type d \( -name test -o -name tests -o -name idlelib -o -name turtledemo -o -name __pycache__ \) \
+      -path '*/lib/python3*' ! -path '*/site-packages/*' -prune -exec rm -rf {} + 2>/dev/null || true
+-rm -rf "$PY"/include "$PY"/share/man "$PY"/lib/tk8.*/demos "$PY"/lib/pkgconfig
++rm -rf "$PY"/include "$PY"/share/man "$PY"/lib/tk[0-9].*/demos "$PY"/lib/pkgconfig
+ find "$PY" -name '*.a' -delete
+ rm -rf "$PY"/lib/python3*/site-packages/torch/include "$PY"/lib/python3*/site-packages/torch/test
+ "$PYBIN" -m compileall -q -j 0 --invalidation-mode unchecked-hash "$PY/lib" "$APPDIR/usr/share/cosmothon" || true
+@@ -157,18 +177,19 @@
+ log "Writing AppRun, .desktop and icon"
+ cat > "$APPDIR/AppRun" <<'APPRUN'
+ #!/bin/sh
+-# Cosmothon AstroSuite launcher. Everything resolves relative to the AppImage mount.
++# ß17-Astrosuite launcher. Everything resolves relative to the AppImage mount.
+ HERE="$(dirname "$(readlink -f "$0")")"
+ export APPDIR="$HERE"
+ PY="$APPDIR/usr/python"
+ 
+ # fully isolate from any host Python
+ unset PYTHONHOME PYTHONPATH PYTHONSTARTUP PYTHONUSERBASE VIRTUAL_ENV
+-export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1     # mount is read-only; .pyc are pre-built
++export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
++export PYTHONUTF8=1                                      # the product name contains a non-ASCII letter (eszett)     # mount is read-only; .pyc are pre-built
+ 
+ # bundled Tcl/Tk (Tkinter GUI)
+-for d in "$PY"/lib/tcl8.[0-9]*; do [ -d "$d" ] && export TCL_LIBRARY="$d" && break; done
+-for d in "$PY"/lib/tk8.[0-9]*;  do [ -d "$d" ] && export TK_LIBRARY="$d"  && break; done
++for d in "$PY"/lib/tcl[0-9].[0-9]*; do [ -d "$d" ] && export TCL_LIBRARY="$d" && break; done
++for d in "$PY"/lib/tk[0-9].[0-9]*;  do [ -d "$d" ] && export TK_LIBRARY="$d"  && break; done
+ export LD_LIBRARY_PATH="$PY/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+ 
+ # No Qt anywhere (opencv-python-headless + Tkinter), so no QT_QPA_* plugin juggling is needed.
+@@ -184,13 +205,18 @@
+ cat > "$APPDIR/cosmothon.desktop" <<'DESKTOP'
+ [Desktop Entry]
+ Type=Application
+-Name=Cosmothon AstroSuite
+-GenericName=Liquid Mirror Telescope Pipeline
+-Comment=Burst stacking, ghost calibration and DeepRFT deconvolution for liquid mirror astrophotography
++Name=ß17-Astrosuite
++GenericName=Liquid Mirror Telescope Pipeline and Simulator
++Comment=Burst stacking, ghost calibration, DeepRFT deconvolution and a liquid mirror simulator
+ Exec=AppRun %F
+ Icon=cosmothon
+ Terminal=false
+-Categories=Graphics;Science;Astronomy;
++Categories=Science;Astronomy;
++Actions=Simulator;
++
++[Desktop Action Simulator]
++Name=Liquid Mirror Simulator
++Exec=AppRun --sim
+ DESKTOP
+ cp "$APPDIR/cosmothon.desktop" "$APPDIR/usr/share/applications/cosmothon.desktop"
+ command -v desktop-file-validate >/dev/null 2>&1 && desktop-file-validate "$APPDIR/cosmothon.desktop" || true
+@@ -221,7 +247,11 @@
+      "$APPDIR/AppRun" "$APPDIR/cosmothon.desktop" "$APPDIR/usr/share/cosmothon"; then
+   die "hardcoded /home/nosferatu path found in packaged files (see above)"
+ fi
+-env -i PATH=/usr/bin:/bin PYTHONPATH=/nonexistent "$PYBIN" -s - "$APPDIR" <<'ISO'
++# Same scrubbing as AppRun: a hostile host environment (PYTHONPATH/PYTHONHOME/...) must not leak into sys.path.
++# (Python honours PYTHONPATH even for nonexistent directories, so the variables must be unset first, as AppRun does.)
++env -i PATH=/usr/bin:/bin PYTHONPATH=/nonexistent PYTHONHOME=/nonexistent VIRTUAL_ENV=/nonexistent \
++  sh -c 'unset PYTHONHOME PYTHONPATH PYTHONSTARTUP PYTHONUSERBASE VIRTUAL_ENV; export PYTHONNOUSERSITE=1; exec "$0" -s - "$1"' \
++  "$PYBIN" "$APPDIR" <<'ISO'
+ import sys, os
+ appdir = sys.argv[1]
+ assert os.path.realpath(sys.prefix).startswith(os.path.realpath(appdir)), f"sys.prefix escapes AppDir: {sys.prefix}"
+@@ -243,18 +273,27 @@
+ if [ "$SKIP_SMOKE" -eq 0 ]; then
+   log "Smoke test: --help (explicit --appimage-extract-and-run)"
+   HELP="$("$OUT" --appimage-extract-and-run --help 2>&1 || true)"
+-  if grep -q "Cosmothon" <<<"$HELP"; then
++  if grep -q "17-Astrosuite" <<<"$HELP"; then
+     echo "--help OK"
+   else
+     warn "--help via flag did not reach the app; retrying via APPIMAGE_EXTRACT_AND_RUN=1"
+-    APPIMAGE_EXTRACT_AND_RUN=1 "$OUT" --help | grep -q "Cosmothon" || die "packaged --help failed"
++    APPIMAGE_EXTRACT_AND_RUN=1 "$OUT" --help | grep -q "17-Astrosuite" || die "packaged --help failed"
++  fi
++
++  log "Smoke test: liquid-mirror simulator report (headless)"
++  SIM="$(APPIMAGE_EXTRACT_AND_RUN=1 "$OUT" --sim-report --rpm 20 --vinyl concave --liquid water 2>&1 || true)"
++  if grep -q "Master focus" <<<"$SIM" && grep -q "Ghost focus" <<<"$SIM"; then
++    grep -E "Ghost focus|Master focus" <<<"$SIM"
++  else
++    echo "$SIM"; die "packaged simulator report FAILED"
+   fi
+ 
+-  log "Smoke test: synthetic burst -> stack -> ghost -> 256x256 DeepRFT inference"
++  log "Smoke test: simulator core + synthetic burst -> stack -> ghost -> 256x256 DeepRFT inference"
+   APPIMAGE_EXTRACT_AND_RUN=1 "$OUT" --selftest || die "packaged self-test FAILED"
+ fi
+ 
+ log "SUCCESS -> $OUT"
+-echo "Run the GUI:   $OUT"
++echo "Run the GUI:   $OUT                 (tab 4 = liquid mirror simulator)"
++echo "Simulator:     $OUT --sim            (opens on tab 4)   |   $OUT --sim-report --rpm 30"
+ echo "Headless:      $OUT --stack ./burst --out ./res   (see --help)"
+ echo "No FUSE2?      APPIMAGE_EXTRACT_AND_RUN=1 $OUT"

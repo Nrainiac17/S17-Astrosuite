@@ -1,0 +1,92 @@
+(cosmothon) [nosferatu@archlinux cosmothon]$ systemd-inhibit --what=sleep:idle python train.py
+[System] Using device: cuda (NVIDIA GeForce RTX 5050 Laptop GPU)
+[Dataset] Indexed 1448 FITS files from /home/nosferatu/Documents/cosmothon/dataset-dump
+Epoch 01/25: 100%|█████████████████████████| 724/724 [29:46<00:00,  2.47s/it, loss=0.0814, lr=2.00e-04]
+Epoch 01 finished | Avg Loss: 0.0814
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0814)
+Epoch 02/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:52<00:00,  2.39s/it, loss=0.0657, lr=1.99e-04]
+Epoch 02 finished | Avg Loss: 0.0657
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0657)
+Epoch 03/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:30<00:00,  2.36s/it, loss=0.0613, lr=1.97e-04]
+Epoch 03 finished | Avg Loss: 0.0613
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0613)
+Epoch 04/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:28<00:00,  2.36s/it, loss=0.0580, lr=1.93e-04]
+Epoch 04 finished | Avg Loss: 0.0580
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0580)
+Epoch 05/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:27<00:00,  2.36s/it, loss=0.0565, lr=1.88e-04]
+Epoch 05 finished | Avg Loss: 0.0565
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0565)
+Epoch 06/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:27<00:00,  2.36s/it, loss=0.0548, lr=1.81e-04]
+Epoch 06 finished | Avg Loss: 0.0548
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0548)
+Epoch 07/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:29<00:00,  2.36s/it, loss=0.0529, lr=1.73e-04]
+Epoch 07 finished | Avg Loss: 0.0529
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0529)
+Epoch 08/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:34<00:00,  2.37s/it, loss=0.0518, lr=1.64e-04]
+Epoch 08 finished | Avg Loss: 0.0518
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0518)
+Epoch 09/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:30<00:00,  2.36s/it, loss=0.0491, lr=1.54e-04]
+Epoch 09 finished | Avg Loss: 0.0491
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0491)
+Epoch 10/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:30<00:00,  2.36s/it, loss=0.0468, lr=1.43e-04]
+Epoch 10 finished | Avg Loss: 0.0468
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0468)
+Epoch 11/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:32<00:00,  2.37s/it, loss=0.0460, lr=1.31e-04]
+Epoch 11 finished | Avg Loss: 0.0460
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0460)
+Epoch 12/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:30<00:00,  2.36s/it, loss=0.0442, lr=1.19e-04]
+Epoch 12 finished | Avg Loss: 0.0442
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0442)
+Epoch 13/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:33<00:00,  2.37s/it, loss=0.0436, lr=1.07e-04]
+Epoch 13 finished | Avg Loss: 0.0436
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0436)
+Epoch 14/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:27<00:00,  2.36s/it, loss=0.0426, lr=9.43e-05]
+Epoch 14 finished | Avg Loss: 0.0426
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0426)
+Epoch 15/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:30<00:00,  2.36s/it, loss=0.0426, lr=8.19e-05]
+Epoch 15 finished | Avg Loss: 0.0426
+Epoch 16/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:32<00:00,  2.37s/it, loss=0.0415, lr=6.98e-05]
+Epoch 16 finished | Avg Loss: 0.0415
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0415)
+Epoch 17/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:35<00:00,  2.37s/it, loss=0.0409, lr=5.81e-05]
+Epoch 17 finished | Avg Loss: 0.0409
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0409)
+Epoch 18/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:33<00:00,  2.37s/it, loss=0.0405, lr=4.72e-05]
+Epoch 18 finished | Avg Loss: 0.0405
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0405)
+Epoch 19/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:30<00:00,  2.36s/it, loss=0.0397, lr=3.71e-05]
+Epoch 19 finished | Avg Loss: 0.0397
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0397)
+Epoch 20/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:28<00:00,  2.36s/it, loss=0.0401, lr=2.80e-05]
+Epoch 20 finished | Avg Loss: 0.0401
+Epoch 21/25: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 724/724 [28:31<00:00,  2.36s/it, loss=0.0395, lr=2.00e-05]
+Epoch 21 finished | Avg Loss: 0.0395
+  -> New best model saved to /home/nosferatu/Documents/cosmothon/checkpoints/deeprft_best.pth (loss: 0.0395)
+Epoch 22/25:   0%|                                                                                                                                                          | 0/724 [00:00<?, ?it/s]^Epoch 22/25:   0%|                                                                                                                                                          | 0/724 [00:06<?, ?it/s]
+Traceback (most recent call last):
+  File "/home/nosferatu/Documents/cosmothon/train.py", line 226, in <module>
+    train()
+    ~~~~~^^
+  File "/home/nosferatu/Documents/cosmothon/train.py", line 193, in train
+    for step, (deg, clean) in enumerate(pbar, start=1):
+                              ~~~~~~~~~^^^^^^^^^^^^^^^
+  File "/home/nosferatu/Documents/cosmothon/cosmothon/lib/python3.14/site-packages/tqdm/std.py", line 1186, in __iter__
+    for obj in iterable:
+               ^^^^^^^^
+  File "/home/nosferatu/Documents/cosmothon/cosmothon/lib/python3.14/site-packages/torch/utils/data/dataloader.py", line 741, in __next__
+    data = self._next_data()
+  File "/home/nosferatu/Documents/cosmothon/cosmothon/lib/python3.14/site-packages/torch/utils/data/dataloader.py", line 1524, in _next_data
+    idx, data = self._get_data()
+                ~~~~~~~~~~~~~~^^
+  File "/home/nosferatu/Documents/cosmothon/cosmothon/lib/python3.14/site-packages/torch/utils/data/dataloader.py", line 1473, in _get_data
+    success, data = self._try_get_data()
+                    ~~~~~~~~~~~~~~~~~~^^
+  File "/home/nosferatu/Documents/cosmothon/cosmothon/lib/python3.14/site-packages/torch/utils/data/dataloader.py", line 1310, in _try_get_data
+    data = self._data_queue.get(timeout=timeout)
+  File "/usr/lib/python3.14/queue.py", line 210, in get
+    self.not_empty.wait(remaining)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/usr/lib/python3.14/threading.py", line 376, in wait
+    gotit = waiter.acquire(True, timeout)
+KeyboardInterrupt
+'python' terminated by signal INT.

@@ -1,0 +1,563 @@
+--- a/app.py	2026-12-11 04:40:31.561875323 +0000
++++ b/app.py	2026-12-17 12:22:56.360782640 +0000
+@@ -1,13 +1,15 @@
+ #!/usr/bin/env python3
+ """
+-Cosmothon AstroSuite - Liquid Mirror Telescope computational astrophotography pipeline.
++ß17-Astrosuite - Liquid Mirror Telescope computational astrophotography: stacking, restoration, simulator.
+ 
+   Stage 1  Burst Stacker        (sharpness scoring, outlier rejection, sub-pixel align, stack)
+   Stage 2  Ghost Calibrator     (master peak + 2.8 % top-surface ghost peak -> dx, dy, ratio)
+   Stage 3  DeepRFTAstro         (tiled FFT-residual deconvolution, before/after export)
++  Tab 4    Liquid Mirror Simulator (rotating-dish parabola, 2.8 % oil ghost vs 85 % vinyl master image;
++                                    optics in lmt_core.py, Tk front end in liquid_mirror_tk.py)
+ 
+-GUI (Tkinter, 3 tabs) when started with no mode flag; CLI when --stack / --measure-ghost /
+---infer / --selftest is given.  Heavy imports (torch, astropy, tkinter) are lazy so `--help`
++GUI (Tkinter, 4 tabs) when started with no mode flag; CLI when --stack / --measure-ghost /
++--infer / --sim-report / --selftest is given (--sim opens the GUI on the simulator tab).  Heavy imports (torch, astropy, tkinter) are lazy so `--help`
+ is instant.
+ 
+ Runtime path rules (important inside an AppImage, whose mount is read-only):
+@@ -32,8 +34,8 @@
+ import cv2
+ import numpy as np
+ 
+-__version__ = "1.0.0"
+-APP_NAME = "Cosmothon AstroSuite"
++__version__ = "2.0.0"
++APP_NAME = "ß17-Astrosuite"
+ 
+ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".fit", ".fits"}
+ FITS_EXTS = {".fit", ".fits"}
+@@ -338,11 +340,97 @@
+     return refine_centroid(sm, px, py, radius, bg)
+ 
+ 
++class _FrameIOSource:
++    """Adapter: lets the classic star stacker read SER recordings and raw-Bayer / mono frames (via frame_io)."""
++
++    def __init__(self, path, color="auto", bayer=None):
++        import frame_io
++        self.s = frame_io.open_source(path, color, bayer)
++        self.kind = self.s.info.kind
++        self.name = self.s.name
++        self.n = self.s.n
++
++    def frames(self, only=None, on_error=None):
++        idx = None if only is None else sorted(only)
++        try:
++            for i, fr in self.s.frames(idx):
++                yield i, (np.repeat(fr[..., None], 3, axis=2) if fr.ndim == 2 else fr)
++        except Exception as e:                       # a damaged frame ends the stream with a message
++            if on_error:
++                on_error(f"[Stack] stopped reading at a bad frame: {e}")
++            else:
++                raise
++
++
++ENGINES = ("classic", "global", "map")
++ENGINE_LABELS = {"classic": "Classic (star / pinhole target)", "global": "Global alignment (best frames)",
++                 "map": "Multi-point alignment (MAP)"}
++ENGINE_KEYS = {v: k for k, v in ENGINE_LABELS.items()}
++COLOR_LABELS = {"auto": "Auto (from the file)", "mono": "Mono (grayscale)", "rgb": "RGB colour",
++                "bayer:RGGB": "Raw Bayer RGGB", "bayer:BGGR": "Raw Bayer BGGR",
++                "bayer:GRBG": "Raw Bayer GRBG", "bayer:GBRG": "Raw Bayer GBRG"}
++COLOR_KEYS = {v: (k.split(":")[0], k.split(":")[1] if ":" in k else None) for k, v in COLOR_LABELS.items()}
++TARGET_LABELS = {"planet": "Planet (centre of gravity)", "surface": "Surface: Moon / Sun (correlation)"}
++TARGET_KEYS = {v: k for k, v in TARGET_LABELS.items()}
++
++
++def save_stack_outputs(stacked, stem, out_dir, n_stacked, ctx):
++    """16-bit PNG + float32 FITS, exactly like the classic stacker. Returns (png, fits or None)."""
++    png_path = out_dir / f"{stem}_16bit.png"
++    rgb16 = (np.clip(stacked, 0.0, 1.0) * 65535.0 + 0.5).astype(np.uint16)
++    cv2.imwrite(str(png_path), cv2.cvtColor(rgb16, cv2.COLOR_RGB2BGR))
++    fits_path = None
++    try:
++        from astropy.io import fits
++        fits_path = out_dir / f"{stem}.fits"
++        hdu = fits.PrimaryHDU(np.transpose(stacked, (2, 0, 1)).astype(np.float32))
++        hdu.header["CREATOR"] = APP_NAME
++        hdu.header["NSTACK"] = (n_stacked, "frames stacked")
++        hdu.writeto(str(fits_path), overwrite=True)
++    except Exception as e:
++        ctx.log(f"[Stack] FITS export skipped: {e}")
++        fits_path = None
++    return png_path, fits_path
++
++
++def stack_recording_job(path, out_dir, engine="map", color="auto", bayer=None, opts=None, ctx: Ctx = None) -> dict:
++    """AutoStakkert-style stacking (global or multi-point) of a SER / video / image-sequence recording."""
++    import frame_io
++    import multistack
++    ctx = ctx or Ctx()
++    out_dir = safe_output_dir(out_dir)
++    src = frame_io.open_source(path, color, bayer)
++    cfg = multistack.StackConfig(method=engine, **(opts or {}))
++    ctx.log(f"[Stack] {src.info.kind}: {src.name}  {src.n} frames, {src.info.width}x{src.info.height}, "
++            f"{src.info.bit_depth}-bit {src.info.native}"
++            + (f" {src.info.bayer}" if src.info.bayer else "") + f"; engine={engine}")
++    if src.info.note:
++        ctx.log(f"[Stack] note: {src.info.note}")
++    try:
++        res = multistack.stack_recording(src, cfg, ctx)
++    finally:
++        src.close()
++    stem = f"{src.name}_stacked"
++    png, fits = save_stack_outputs(res["image"], stem, out_dir, res["n_kept"], ctx)
++    ctx.progress(1.0, "Stack complete")
++    ctx.log(f"[Done] {engine} stack: {res['n_kept']} of {res['n_total']} frames"
++            + (f", {res['ap_count']} alignment points" if res["ap_count"] else "") + f" -> {png}")
++    return dict(image=res["image"], n_total=res["n_total"], n_kept=res["n_kept"], kept_idx=[], scores=res["scores"],
++                positions=res["shifts"], png=str(png), fits=str(fits) if fits else None,
++                ap_count=res["ap_count"], mono=res["mono"])
++
++
+ def stack_frames(path, out_dir, keep_sigma: float = 1.5, align: str = "centroid",
+-                 max_shift: float = 0.0, centroid_radius: int = 12, ctx: Ctx = None) -> dict:
++                 max_shift: float = 0.0, centroid_radius: int = 12, ctx: Ctx = None,
++                 engine: str = "classic", color: str = "auto", bayer=None, stack_opts=None) -> dict:
+     ctx = ctx or Ctx()
++    if engine in ("global", "map"):
++        return stack_recording_job(path, out_dir, engine, color, bayer, stack_opts, ctx)
+     out_dir = safe_output_dir(out_dir)
+-    src = FrameSource(path)
++    if str(path).lower().endswith(".ser") or color != "auto":
++        src = _FrameIOSource(path, color, bayer)
++    else:
++        src = FrameSource(path)
+     ctx.log(f"[Stack] {src.kind}: {src.name}  (~{src.n} frames), align={align}")
+ 
+     # ---- pass 1: score + locate every frame (streamed) ----
+@@ -649,6 +737,25 @@
+ def run_selftest() -> int:
+     import tempfile
+     ctx = ConsoleCtx()
++    print("[selftest] multi-point stacker (synthetic SER, raw Bayer)")
++    import frame_io
++    import multistack
++    with tempfile.TemporaryDirectory() as _td:
++        _rng = np.random.default_rng(0)
++        _yy, _xx = np.mgrid[0:72, 0:96].astype(np.float32)
++        _disk = np.clip(1.0 - np.hypot(_xx - 48, _yy - 36) / 24.0, 0, 1) ** 0.5 * (0.6 + 0.3 * np.sin(_yy / 3))
++        _fr = []
++        for _ in range(24):
++            _sx, _sy = _rng.uniform(-3, 3, 2)
++            _w = cv2.warpAffine(_disk, np.float32([[1, 0, _sx], [0, 1, _sy]]), (96, 72))
++            _fr.append((np.clip(cv2.GaussianBlur(_w, (0, 0), _rng.uniform(0.5, 2.0)) + _rng.normal(0, 0.01, _w.shape), 0, 1)
++                        * 65535).astype(np.uint16))
++        frame_io.write_ser(Path(_td) / "t.ser", np.stack(_fr), "RGGB", 16)
++        _res = stack_recording_job(str(Path(_td) / "t.ser"), _td, "map", "auto", None, dict(ap_size=32, workers=2), ctx)
++        assert _res["image"].shape == (72, 96, 3) and _res["n_kept"] >= 2 and Path(_res["png"]).exists(), "stacker self-test failed"
++    print("[selftest] liquid-mirror optics core")
++    import lmt_core
++    assert lmt_core.selftest(verbose=False), "liquid-mirror optics self-test failed"
+     rng = np.random.default_rng(7)
+     tmp = Path(tempfile.mkdtemp(prefix="cosmothon_selftest_"))
+     burst = tmp / "burst"
+@@ -691,9 +798,33 @@
+ 
+ 
+ # ============================================================================
++# Liquid mirror simulator: headless report
++# ============================================================================
++def sim_params_from_args(args):
++    import lmt_core
++    p = lmt_core.Params(rpm=args.rpm, diameter=args.dish_diameter, oil_depth=args.oil_depth_mm / 1000.0, liquid=args.liquid)
++    if args.vinyl == "floating":
++        p.vinyl_mode = "floating"
++    elif args.vinyl == "flat":
++        p.vinyl_shape = "flat"
++    else:
++        p.vinyl_shape, p.vinyl_curvature = "concave", args.kappa
++    return p.validate()
++
++
++def run_sim_report(args) -> int:
++    import lmt_core
++    p = sim_params_from_args(args)
++    print(lmt_core.report_text(p))
++    return 0
++
++
++# ============================================================================
+ # GUI (Tkinter)
+ # ============================================================================
+-def launch_gui() -> int:
++def launch_gui(start_tab: int = 0, theme: str = "glass", splash: bool = True, tint: str = "blue",
++               opacity: float = 1.0, mode=None) -> int:
++    import time as _time
+     import tkinter as tk
+     from tkinter import filedialog, messagebox, ttk
+ 
+@@ -707,10 +838,43 @@
+         return 2
+     root.title(f"{APP_NAME} {__version__}")
+     root.geometry("1180x820")
+-    try:
+-        ttk.Style().theme_use("clam")
+-    except tk.TclError:
++
++    # Look: glass_theme.py (modern glass, default), retro_theme.py (late-90s/2000s classic) or plain clam.
++    # Fallback chain if a module cannot be imported: glass -> retro -> clam.
++    R = None
++    for _name in ([] if theme == "clam" else (["glass_theme", "retro_theme"] if theme == "glass" else ["retro_theme"])):
++        try:
++            R = __import__(_name)
++            break
++        except Exception as e:  # noqa
++            print(f"note: {_name} unavailable ({e})", file=sys.stderr)
++            R = None
++    splash_win, splash_t0 = None, _time.time()
++    if R is not None and splash:
++        try:
++            root.withdraw()
++            splash_win = R.Splash(root, tk, __version__, title=APP_NAME)
++            splash_win.step(f"Applying the {getattr(R, 'NAME', 'classic')} theme...", 0.25)
++        except Exception:  # noqa
++            splash_win = None
++            root.deiconify()
++    if R is not None:
++        if getattr(R, "NAME", "") == "glass":
++            R.apply(root, tk, ttk, tint=tint, opacity=opacity, mode=mode)
++        else:
++            R.apply(root, tk, ttk)
++    else:
++        try:
++            ttk.Style().theme_use("clam")
++        except tk.TclError:
++            pass
++    try:   # simulator read-out colours exist for every theme (the glass theme re-colours them per mode)
++        import liquid_mirror_tk as _lmt
++        _lmt.ensure_label_styles(ttk.Style(), "light")
++    except Exception:  # noqa
+         pass
++    if splash_win is not None:
++        splash_win.step("Building the interface...", 0.55)
+ 
+     IMG_TYPES = [("Images", "*.png *.jpg *.jpeg *.tif *.tiff *.fit *.fits"), ("All files", "*.*")]
+ 
+@@ -948,6 +1112,14 @@
+             self.sigma = tk.StringVar(value="1.5")
+             self.align = tk.StringVar(value="centroid")
+             self.maxshift = tk.StringVar(value="0")
++            self.engine = tk.StringVar(value=ENGINE_LABELS["classic"])
++            self.color = tk.StringVar(value=COLOR_LABELS["auto"])
++            self.target = tk.StringVar(value=TARGET_LABELS["planet"])
++            self.keep_pct = tk.StringVar(value="25")
++            self.ap_size = tk.StringVar(value="64")
++            self.min_bright = tk.StringVar(value="10")
++            self.workers = tk.StringVar(value="0")
++            self.buffer_mb = tk.StringVar(value="1024")
+             self.build_bottom("Run Stack", self.run)
+             path_row(self, "Frames / video", self.path,
+                      [("Folder...", self.pick_folder), ("Video/File...", self.pick_video)])
+@@ -960,17 +1132,58 @@
+             spin(opt, "Max wobble px (0=off)", self.maxshift, 0, 500, 1)
+             ttk.Label(self, text="centroid = lock on the brightest star (pinhole/test star); "
+                                  "phase = whole-frame phase correlation (star fields).",
+-                      foreground="#888").pack(anchor="w")
++                      style="Hint.TLabel").pack(anchor="w")
++            eng = ttk.LabelFrame(self, text="Planetary / lunar / solar stacking (AutoStakkert-style)", padding=4)
++            eng.pack(fill="x", pady=4)
++            r1 = ttk.Frame(eng)
++            r1.pack(fill="x")
++            ttk.Label(r1, text="Engine").pack(side="left")
++            self.cb_engine = ttk.Combobox(r1, textvariable=self.engine, values=list(ENGINE_LABELS.values()),
++                                          width=30, state="readonly")
++            self.cb_engine.pack(side="left", padx=4)
++            ttk.Label(r1, text="Colour").pack(side="left", padx=(12, 2))
++            ttk.Combobox(r1, textvariable=self.color, values=list(COLOR_LABELS.values()), width=22,
++                         state="readonly").pack(side="left")
++            ttk.Label(r1, text="Target").pack(side="left", padx=(12, 2))
++            self.cb_target = ttk.Combobox(r1, textvariable=self.target, values=list(TARGET_LABELS.values()),
++                                          width=24, state="readonly")
++            self.cb_target.pack(side="left")
++            r2 = ttk.Frame(eng)
++            r2.pack(fill="x", pady=(4, 0))
++            self.sp = []
++            for label, var, lo, hi, inc in (("Keep % (per point)", self.keep_pct, 1, 100, 5),
++                                            ("AP size px", self.ap_size, 16, 256, 8),
++                                            ("Min brightness %", self.min_bright, 0, 100, 5),
++                                            ("Workers (0=auto)", self.workers, 0, 64, 1),
++                                            ("Buffer MB", self.buffer_mb, 0, 65536, 256)):
++                ttk.Label(r2, text=label).pack(side="left", padx=(10, 2))
++                w = ttk.Spinbox(r2, textvariable=var, from_=lo, to=hi, increment=inc, width=7)
++                w.pack(side="left")
++                self.sp.append(w)
++            ttk.Label(eng, style="Hint.TLabel", wraplength=900, text=(
++                "Classic = the star/pinhole stacker above. Global = whole-frame alignment, best frames averaged. "
++                "Multi-point (MAP) = many small alignment points, each stacking its own best frames: corrects "
++                "seeing distortions across the field (Moon, Sun, planets). Reads SER, AVI, image folders; mono, "
++                "RGB and raw Bayer; 8/16 bit.")).pack(anchor="w", pady=(4, 0))
++            self.engine.trace_add("write", self._sync_engine)
++            self._sync_engine()
+             self.view = ImageViewer(self)
+             self.view.pack(fill="both", expand=True, pady=6)
+ 
++        def _sync_engine(self, *_):
++            eng = ENGINE_KEYS.get(self.engine.get(), "classic")
++            state = "disabled" if eng == "classic" else "normal"
++            for w in self.sp:
++                w.configure(state=state)
++            self.cb_target.configure(state="disabled" if eng == "classic" else "readonly")
++
+         def pick_folder(self):
+             d = filedialog.askdirectory(title="Folder of burst frames")
+             if d:
+                 self.path.set(d)
+ 
+         def pick_video(self):
+-            f = filedialog.askopenfilename(title="Video file", filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv"), ("All", "*.*")])
++            f = filedialog.askopenfilename(title="Video file", filetypes=[("Recordings", "*.ser *.mp4 *.avi *.mov *.mkv"), ("All", "*.*")])
+             if f:
+                 self.path.set(f)
+ 
+@@ -982,11 +1195,21 @@
+             if not src:
+                 return messagebox.showwarning(APP_NAME, "Choose a frames folder or video first.")
+             out, align = self.app.out_var.get(), self.align.get()
+-            self.start_job(lambda ctx: stack_frames(src, out, sig, align, ms, ctx=ctx), self.done)
++            eng = ENGINE_KEYS.get(self.engine.get(), "classic")
++            color, bayer = COLOR_KEYS.get(self.color.get(), ("auto", None))
++            try:
++                opts = dict(align=TARGET_KEYS.get(self.target.get(), "planet"), keep_pct=float(self.keep_pct.get()),
++                            ap_size=int(float(self.ap_size.get())), min_bright=float(self.min_bright.get()) / 100.0,
++                            workers=int(float(self.workers.get())), buffer_mb=int(float(self.buffer_mb.get())))
++            except ValueError:
++                return messagebox.showerror(APP_NAME, "Check the numeric options.")
++            self.start_job(lambda ctx: stack_frames(src, out, sig, align, ms, ctx=ctx, engine=eng, color=color,
++                                                    bayer=bayer, stack_opts=opts), self.done)
+ 
+         def done(self, res):
+             self.view.set_image(auto_stretch_u8(res["image"]))
+-            self.append_log(f"Kept {res['n_kept']}/{res['n_total']} frames.")
++            self.append_log(f"Kept {res['n_kept']}/{res['n_total']} frames."
++                            + (f" {res['ap_count']} alignment points." if res.get("ap_count") else ""))
+             self.app.on_stack_done(res["png"])
+ 
+     # ------------------------------------------------------------------ tab 2
+@@ -1114,7 +1337,7 @@
+                               state="readonly", width=42)
+             cb.pack(side="left", padx=4)
+             cb.bind("<<ComboboxSelected>>", self.on_weights)
+-            self.wlabel = ttk.Label(w, text="", foreground="#888")
++            self.wlabel = ttk.Label(w, text="", style="Hint.TLabel")
+             self.wlabel.pack(side="left", padx=6)
+             o = ttk.Frame(self)
+             o.pack(fill="x", pady=2)
+@@ -1122,7 +1345,7 @@
+             spin(o, "Overlap", self.overlap, 0, 1024, 8)
+             ttk.Checkbutton(o, text="Astro stretch (match training)", variable=self.stretch).pack(side="left", padx=14)
+             ttk.Checkbutton(o, text="Also save 16-bit", variable=self.save16).pack(side="left")
+-            ttk.Label(o, text="CPU inference can take minutes on large frames.", foreground="#888").pack(side="left", padx=14)
++            ttk.Label(o, text="CPU inference can take minutes on large frames.", style="Hint.TLabel").pack(side="left", padx=14)
+             self.view = ImageViewer(self)
+             self.view.pack(fill="both", expand=True, pady=6)
+             if not self.labels:
+@@ -1176,6 +1399,13 @@
+         def __init__(self):
+             self.last_stack = None
+             self.out_var = tk.StringVar(value=str(default_output_dir()))
++            self.statusbar = None
++            if R is not None:   # classic chrome: gradient banner on top, sunken status bar at the bottom
++                self.banner = R.Banner(root, tk, APP_NAME, "Burst stacking  |  Ghost calibration  |  "
++                                       "DeepRFT deconvolution  |  Liquid mirror simulator", __version__)
++                self.banner.canvas.pack(fill="x")
++                self.statusbar = R.StatusBar(root, tk, ttk)
++                self.statusbar.frame.pack(side="bottom", fill="x", padx=2, pady=(0, 2))
+             top = ttk.Frame(root, padding=(8, 8, 8, 0))
+             top.pack(fill="x")
+             path_row(top, "Output folder", self.out_var, [("Browse...", self.pick_out)])
+@@ -1185,6 +1415,65 @@
+             nb.add(self.t1, text="1. Burst Stacker")
+             nb.add(self.t2, text="2. Ghost Calibrator")
+             nb.add(self.t3, text="3. DeepRFT Deconvolver")
++            self.t4 = None
++            try:   # the simulator tab is optional: the pipeline keeps working if its modules are missing
++                from liquid_mirror_tk import SimTab
++                self.t4 = SimTab(nb, APP_NAME, out_var=self.out_var)
++                nb.add(self.t4, text="4. Liquid Mirror Simulator")
++                if start_tab == 3:
++                    nb.select(self.t4)
++            except Exception as e:  # noqa
++                print(f"note: liquid-mirror simulator tab unavailable ({e})", file=sys.stderr)
++            self.nb = nb
++            if R is not None:
++                try:
++                    self._classic_chrome(nb)
++                except Exception as e:  # noqa
++                    print(f"note: classic menu/status bar unavailable ({e})", file=sys.stderr)
++
++        def _classic_chrome(self, nb):
++            names = ["1. Burst Stacker", "2. Ghost Calibrator", "3. DeepRFT Deconvolver"]
++            if self.t4 is not None:
++                names.append("4. Liquid Mirror Simulator")
++            hints = ["Burst Stacker - stack a folder of frames or a video into one image",
++                     "Ghost Calibrator - click the star and its ghost to measure offset and ratio",
++                     "DeepRFT Deconvolver - restore the stacked image (tiled, CPU)",
++                     "Liquid Mirror Simulator - wheel: zoom   drag: pan   double-click: fit view"]
++            sb = self.statusbar
++
++            def on_tab(_e=None):
++                try:
++                    sb.set(0, hints[nb.index("current")])
++                except Exception:
++                    pass
++
++            def out_changed(*_):
++                d = self.out_var.get()
++                sb.set(1, "Output: " + (d if len(d) <= 40 else "..." + d[-37:]))
++
++            nb.bind("<<NotebookTabChanged>>", on_tab)
++            self.out_var.trace_add("write", out_changed)
++            out_changed()
++            sb.set(2, f"CPU    v{__version__}")
++            on_tab()
++            cmds = dict(
++                choose_out=self.pick_out, open_results=self.open_results, quit=root.destroy,
++                goto=lambda i: nb.select(i) if i < len(names) else None,
++                quickstart=lambda: messagebox.showinfo("Quick start", R.QUICKSTART),
++                about=lambda: R.show_about(root, tk, ttk, APP_NAME, __version__))
++            appearance = None
++            if getattr(R, "NAME", "") == "glass":
++                def set_mode(m):
++                    info = R.switch(root, tk, ttk, mode=m)
++                    sb.set(0, f"Appearance: {info['mode']}" + (" (auto)" if info["requested"] == "auto" else ""))
++
++                appearance = dict(get=lambda: R.STATE["requested"], set=set_mode,
++                                  toggle=lambda: set_mode("light" if R.STATE["mode"] == "dark" else "dark"))
++            R.install_menu(root, tk, cmds, names, appearance=appearance)
++
++        def open_results(self):
++            if not R.open_folder(self.out_var.get()):
++                messagebox.showwarning(APP_NAME, "Could not open the results folder.")
+ 
+         def pick_out(self):
+             d = filedialog.askdirectory(title="Output folder")
+@@ -1197,6 +1486,14 @@
+             self.t3.path.set(png)
+ 
+     App()
++    if splash_win is not None:
++        splash_win.step("Ready.", 1.0)
++
++        def _finish():
++            splash_win.close()
++            root.deiconify()
++            root.lift()
++        root.after(max(150, 1000 - int((_time.time() - splash_t0) * 1000)), _finish)
+     root.mainloop()
+     return 0
+ 
+@@ -1214,13 +1511,13 @@
+ 
+ def build_parser():
+     p = argparse.ArgumentParser(
+-        prog="Cosmothon-AstroSuite",
++        prog="ss17-Astrosuite",
+         description=f"{APP_NAME} {__version__}: burst stacker -> ghost calibrator -> DeepRFTAstro deconvolver. "
+-                    "With no mode flag the 3-tab GUI opens.",
++                    "With no mode flag the 4-tab GUI opens (the 4th tab is the liquid-mirror simulator).",
+         epilog="Example (headless pipeline):\n"
+-               "  Cosmothon-AstroSuite --stack ./burst --out ./res\n"
+-               "  Cosmothon-AstroSuite --measure-ghost ./res/burst_stacked_16bit.png --out ./res\n"
+-               "  Cosmothon-AstroSuite --infer ./res/burst_stacked_16bit.png --weights empirical --out ./res",
++               "  ss17-Astrosuite --stack ./burst --out ./res\n"
++               "  ss17-Astrosuite --measure-ghost ./res/burst_stacked_16bit.png --out ./res\n"
++               "  ss17-Astrosuite --infer ./res/burst_stacked_16bit.png --weights empirical --out ./res",
+         formatter_class=argparse.RawDescriptionHelpFormatter)
+     m = p.add_argument_group("modes (several may be given; they run in order stack, ghost, infer)")
+     m.add_argument("--stack", metavar="FOLDER|VIDEO", help="Stage 1: stack a folder of frames or an .mp4/.avi")
+@@ -1228,6 +1525,9 @@
+     m.add_argument("--infer", metavar="IMAGE", help="Stage 3: DeepRFTAstro tiled restoration")
+     m.add_argument("--gui", action="store_true", help="Force the GUI")
+     m.add_argument("--selftest", action="store_true", help="Run a synthetic end-to-end self test")
++    m.add_argument("--sim", action="store_true", help="Open the GUI on the liquid-mirror simulator tab")
++    m.add_argument("--sim-report", action="store_true",
++                   help="Print a liquid-mirror report (ghost / master focus, image quality) and exit")
+     p.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+     p.add_argument("--out", default=str(default_output_dir()), metavar="DIR",
+                    help="Output folder (default: ~/Cosmothon_Results; never inside the AppImage)")
+@@ -1235,6 +1535,41 @@
+     s.add_argument("--keep-sigma", type=float, default=1.5, help="Reject frames below median - K*sigma sharpness (default 1.5)")
+     s.add_argument("--align", choices=["centroid", "phase"], default="centroid", help="Alignment method (default centroid)")
+     s.add_argument("--max-shift", type=float, default=0.0, help="Also reject frames wobbling > N px from median (0=off)")
++    s.add_argument("--engine", choices=list(ENGINES), default="classic",
++                   help="classic = star/pinhole stacker; global / map = AutoStakkert-style (map = multi-point)")
++    s.add_argument("--color", choices=["auto", "mono", "rgb", "bayer"], default="auto",
++                   help="Recording colour mode (default: from the file)")
++    s.add_argument("--bayer", choices=["RGGB", "BGGR", "GRBG", "GBRG"], default=None,
++                   help="Bayer pattern for raw mosaics (default: from the SER header)")
++    s.add_argument("--target", choices=["planet", "surface"], default="planet",
++                   help="global/map alignment: planet = centre of gravity, surface = correlation (Moon/Sun)")
++    s.add_argument("--keep-pct", type=float, default=25.0, help="global/map: percent of best frames kept (default 25)")
++    s.add_argument("--ap-size", type=int, default=64, help="map: alignment point size in px (default 64)")
++    s.add_argument("--ap-overlap", type=float, default=0.5, help="map: overlap of neighbouring points (default 0.5)")
++    s.add_argument("--min-bright", type=float, default=10.0, help="map: percent of max brightness an AP needs (default 10)")
++    s.add_argument("--prefilter-pct", type=float, default=80.0, help="global/map: percent of frames analysed (default 80)")
++    s.add_argument("--workers", type=int, default=0, help="global/map: worker threads (0 = all cores)")
++    s.add_argument("--buffer-mb", type=int, default=1024, help="global/map: RAM frame cache in MB (default 1024)")
++    s.add_argument("--stack-quality", choices=["laplace", "gradient"], default="laplace", help="global/map: sharpness metric")
++    ap = p.add_argument_group("appearance (GUI)")
++    ap.add_argument("--theme", choices=["glass", "retro", "clam"], default=os.environ.get("COSMOTHON_THEME", "glass"),
++                    help="glass = modern glossy look (default), retro = late-90s/2000s 3D look, clam = plain ttk look")
++    ap.add_argument("--mode", choices=["auto", "light", "dark"], default=None,
++                    help="glass theme appearance: light, dark, or auto (follow the desktop). Default: the saved choice, else auto")
++    ap.add_argument("--tint", choices=["blue", "teal", "graphite"], default=os.environ.get("COSMOTHON_TINT", "blue"),
++                    help="accent colour of the glass theme (default blue)")
++    ap.add_argument("--opacity", type=float, default=float(os.environ.get("COSMOTHON_OPACITY", "1.0")),
++                    help="window opacity 0.55-1.0 for a see-through glass effect on a compositing desktop (default 1.0)")
++    ap.add_argument("--no-splash", action="store_true", help="Skip the start-up splash screen")
++    q = p.add_argument_group("simulator options (with --sim-report)")
++    q.add_argument("--rpm", type=float, default=30.0, help="Dish rotation speed, rounds per minute (default 30)")
++    q.add_argument("--dish-diameter", type=float, default=1.0, metavar="M", help="Dish diameter in meters (default 1)")
++    q.add_argument("--vinyl", choices=["flat", "concave", "floating"], default="concave",
++                   help="Vinyl sheet: flat / concave (under the oil) / floating on the oil (default concave)")
++    q.add_argument("--kappa", type=float, default=4 / 7, help="Concave vinyl curvature, 0 flat .. 1 = oil (default 4/7)")
++    q.add_argument("--oil-depth-mm", type=float, default=3.0, help="Oil depth at the dish center, mm (default 3)")
++    q.add_argument("--liquid", choices=list(__import__("lmt_core").LIQUIDS), default="siliconeOil5k",
++                   help="Liquid: siliconeOil5k (default), silicone100, silicone10k, silicone50k, water, glycerin, cookingOil")
+     g = p.add_argument_group("ghost options")
+     g.add_argument("--exclusion", type=int, default=8, help="Exclusion radius around master peak, px (default 8)")
+     g.add_argument("--master", type=_xy, metavar="X,Y", help="Manual master star position (snaps to local max)")
+@@ -1249,16 +1584,35 @@
+     return p
+ 
+ 
++def _safe_streams():
++    """A terminal / locale that cannot print the 'ß' must not crash the program: replace instead of raising."""
++    for st in (sys.stdout, sys.stderr):
++        try:
++            st.reconfigure(errors="replace")
++        except Exception:
++            pass
++
++
+ def main(argv=None) -> int:
++    _safe_streams()
+     args = build_parser().parse_args(argv)
+     if args.selftest:
+         return run_selftest()
+-    if not (args.stack or args.measure_ghost or args.infer) or args.gui:
+-        return launch_gui()
++    if args.sim_report:
++        return run_sim_report(args)
++    if args.sim or not (args.stack or args.measure_ghost or args.infer) or args.gui:
++        return launch_gui(start_tab=3 if args.sim else 0, theme=args.theme,
++                          splash=not (args.no_splash or os.environ.get("COSMOTHON_NO_SPLASH")),
++                          tint=args.tint, opacity=args.opacity, mode=args.mode)
+     ctx = ConsoleCtx()
+     try:
+         if args.stack:
+-            stack_frames(args.stack, args.out, args.keep_sigma, args.align, args.max_shift, ctx=ctx)
++            stack_frames(args.stack, args.out, args.keep_sigma, args.align, args.max_shift, ctx=ctx,
++                         engine=args.engine, color=args.color, bayer=args.bayer,
++                         stack_opts=dict(align=args.target, keep_pct=args.keep_pct, ap_size=args.ap_size,
++                                         ap_overlap=args.ap_overlap, min_bright=args.min_bright / 100.0,
++                                         prefilter_pct=args.prefilter_pct, workers=args.workers,
++                                         buffer_mb=args.buffer_mb, quality=args.stack_quality))
+         if args.measure_ghost:
+             run_measure_ghost(args.measure_ghost, args.out, args.exclusion, args.master, args.ghost, ctx=ctx)
+         if args.infer:

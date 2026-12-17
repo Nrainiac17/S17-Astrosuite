@@ -1,0 +1,6 @@
+
+# AppImage build artifacts & bundled binaries
+GUI/AppDir/
+*.AppImage
+__pycache__/
+*.pyc
