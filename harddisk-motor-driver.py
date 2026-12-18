@@ -1,3 +1,5 @@
+#The Micropython code for driving the hard disk is currently a mess, needs a lot more code and refining.
+
 import time
 from machine import Pin,PWM
 
